@@ -1193,58 +1193,116 @@ async def hod_projects_handler(update: Update, context: ContextTypes.DEFAULT_TYP
 @check_role(["hod", "admin", "management"])
 async def hod_summarize_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Summarizes the entire status of the HOD's department.
+    Summarizes the entire status of the HOD's department — per-user, day-wise uploads.
     """
     user = context.user_data["user"]
     dept = user["department_name"]
     log_interaction_event(user.get("employee_id"), "command", {"command": "/summarize"})
     await log_chat(update, context, "/summarize", "user")
-    
+
     msg = update.effective_message
     status_msg = await msg.reply_text("📊 Compiling department summary...")
     await log_chat(update, context, "📊 Compiling department summary...", "bot")
-    
+
     sql_updates = """
         SELECT DISTINCT ON (project_code) project_code, project_name, progress, comments, created_at
         FROM project_status_updates
         WHERE department_name = $1
         ORDER BY project_code, created_at DESC;
     """
-    
+
     sql_uploads = """
-        SELECT file_name, project_name, employee_name, ai_summary, created_at
+        SELECT file_name, file_type, project_code, project_name, employee_name, created_at::date AS upload_date
         FROM uploads
         WHERE department_name = $1
-        ORDER BY created_at DESC
-        LIMIT 5;
+        ORDER BY employee_name, created_at DESC;
     """
-    
+
     try:
         updates = await db.fetch(sql_updates, dept)
         uploads = await db.fetch(sql_uploads, dept)
-        
-        context_str = f"Department Name: {dept}\nHOD Name: {user['employee_name']}\n\n"
-        context_str += "--- Latest Project Updates ---\n"
-        for u in updates:
-            context_str += f"Project: {u['project_code']} {u['project_name']}, Progress: {u['progress']}, Comments: {u['comments']}\n"
-            
-        context_str += "\n--- Recent Employee Document Uploads ---\n"
+
+        # --- Section 1: Project status updates ---
+        parts = [f"📊 *Department Activity: {dept}*"]
+
+        if updates:
+            parts.append("\n📁 *Project Status Updates*")
+            for u in updates:
+                pct = u["progress"] or "N/A"
+                cmt = u["comments"] or "No comments"
+                parts.append(f"  • `{u['project_code']}` {u['project_name']} — {pct}")
+                parts.append(f"    _{cmt}_")
+        else:
+            parts.append("\n📁 *Project Status Updates*\n  _No updates recorded._")
+
+        # --- Section 2: Per-user day-wise upload breakdown ---
+        parts.append("\n📤 *Employee Upload Activity*")
+
+        # Group: employee → date → [files]
+        from collections import OrderedDict
+        emp_uploads = OrderedDict()
         for up in uploads:
-            context_str += f"File: {up['file_name']} by {up['employee_name']}, AI Summary: {up['ai_summary']}\n"
-            
+            emp = up["employee_name"]
+            d = str(up["upload_date"])
+            fname = up["file_name"]
+            ftype = up.get("file_type", "")
+            proj = f"{up['project_code']} {up['project_name']}".strip()
+            if emp not in emp_uploads:
+                emp_uploads[emp] = OrderedDict()
+            if d not in emp_uploads[emp]:
+                emp_uploads[emp][d] = []
+            entry = f"`{fname}`"
+            if ftype:
+                entry += f" ({ftype})"
+            if proj:
+                entry += f" — {proj}"
+            emp_uploads[emp][d].append(entry)
+
+        if emp_uploads:
+            for emp, days in emp_uploads.items():
+                parts.append(f"\n  👤 *{emp}*")
+                for date_str, files in days.items():
+                    parts.append(f"    📅 {date_str}:")
+                    for f in files:
+                        parts.append(f"      • {f}")
+            # Total count
+            total_files = sum(len(files) for days in emp_uploads.values() for files in days.values())
+            parts.append(f"\n_Total: {total_files} file(s) uploaded by {len(emp_uploads)} employee(s)._")
+        else:
+            parts.append("\n  _No uploads found for this department._")
+
+        dept_activity = "\n".join(parts)
+
+        # --- LLM Executive Summary ---
+        context_str = f"Department: {dept}\nHOD: {user['employee_name']}\n\n"
+        context_str += "--- Project Updates ---\n"
+        for u in updates:
+            context_str += f"{u['project_code']} {u['project_name']} — {u['progress']}: {u['comments']}\n"
+        context_str += "\n--- Uploads ---\n"
+        for up in uploads:
+            context_str += f"{up['employee_name']}: {up['file_name']} ({up['upload_date']})\n"
+
         prompt = (
-            f"Generate an executive summary of this department's status for the management.\n"
-            f"Include:\n"
-            f"1. A high-level overview of active projects and progress.\n"
-            f"2. A summary of recent document filings/work deliverables.\n"
-            f"3. Any issues, constraints, or warnings that need immediate attention.\n"
-            f"Keep the language extremely professional, concise, and structured."
+            f"Provide a brief 2-3 sentence executive summary of this department's recent activity. "
+            f"Highlight key deliverables, project progress, and any notable uploads."
         )
-        
         summary = await ask_llm(prompt, context_str)
-        reply_txt = f"📊 *Department Executive Summary: {dept}*\n\n{summary}"
-        await status_msg.edit_text(reply_txt, parse_mode="Markdown" if "**" in summary else None)
-        await log_chat(update, context, reply_txt, "bot")
+        if summary and len(summary) > 10:
+            reply_txt = f"{summary}\n\n{dept_activity}"
+        else:
+            reply_txt = dept_activity
+
+        if len(reply_txt) > 4000:
+            parts_out = [reply_txt[i:i+4000] for i in range(0, len(reply_txt), 4000)]
+            await status_msg.edit_text(parts_out[0], parse_mode="Markdown")
+            await log_chat(update, context, parts_out[0], "bot")
+            for part in parts_out[1:]:
+                await msg.reply_text(part, parse_mode="Markdown")
+                await log_chat(update, context, part, "bot")
+        else:
+            await status_msg.edit_text(reply_txt, parse_mode="Markdown")
+            await log_chat(update, context, reply_txt, "bot")
+
     except Exception as e:
         logger.error(f"HOD summarize error: {e}")
         await status_msg.edit_text("Failed to compile summary.")
