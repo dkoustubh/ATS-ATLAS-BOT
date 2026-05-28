@@ -18,13 +18,6 @@ echo ================================================================
 echo.
 
 :: Quick sanity checks
-if not exist "venv" (
-    echo   [FAIL] Virtual environment not found!
-    echo          Run install.bat first.
-    pause
-    exit /b 1
-)
-
 if not exist ".env" (
     echo   [FAIL] .env configuration file not found!
     echo          Run install.bat first.
@@ -42,6 +35,6 @@ echo   Telegram : Open your bot and type /start
 echo   Stop     : Press Ctrl+C
 echo.
 
-:: Launch
-venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+:: Launch via uv (auto-activates virtual env)
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 pause

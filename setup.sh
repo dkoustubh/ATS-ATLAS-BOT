@@ -37,15 +37,14 @@ else
     echo "Database 'atlas_rfq' already exists."
 fi
 
-# 4. Check if python venv is set up
-if [ ! -d "venv" ]; then
-    echo "Creating Python virtual environment..."
-    python3 -m venv venv
+# 4. Install uv and sync dependencies
+if ! command -v uv &>/dev/null; then
+    echo "Installing uv (Astral) package manager..."
+    curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
 
-echo "Installing pip requirements..."
-./venv/bin/pip install --upgrade pip
-./venv/bin/pip install -r requirements.txt
+echo "Installing Python dependencies via uv sync..."
+uv sync
 
 # 5. Apply database schema
 echo "Applying database schema..."

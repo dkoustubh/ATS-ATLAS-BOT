@@ -106,7 +106,7 @@ async def run_agent_learning(emp_id: str) -> dict:
         events_text = "\n".join(event_summary_lines)
         
         # 3. Call Ollama with a profiling prompt
-        chat_model, _, _ = await select_models()
+        chat_model, _, _, _ = await select_models()
         base_url = await get_ollama_base_url()
         
         prompt = (

@@ -2,10 +2,10 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul 2>&1
 title ATS ATLAS BOT - Installer
-:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ::  ATS ATLAS BOT — One-Click Installer (Windows)
 ::  Double-click this file to set up everything.
-:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
 :: Resolve project root
 set "SCRIPT_DIR=%~dp0"
@@ -60,43 +60,40 @@ if not defined PYTHON_CMD (
 )
 
 :: ===================================================================
-:: 2. CREATE VIRTUAL ENVIRONMENT
+:: 2. INSTALL uv PACKAGE MANAGER
 :: ===================================================================
 echo.
 echo ----------------------------------------------------------------
-echo  [2/7]  Setting up Virtual Environment ...
+echo  [2/7]  Installing uv Package Manager ...
 echo ----------------------------------------------------------------
 
-if not exist "venv" (
-    echo   Creating virtual environment ...
-    !PYTHON_CMD! -m venv venv
+where uv >nul 2>&1
+if !ERRORLEVEL! neq 0 (
+    echo   Installing uv (Astral) package manager ...
+    powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
     if !ERRORLEVEL! neq 0 (
-        echo   [FAIL] Failed to create virtual environment
+        echo   [FAIL] Failed to install uv
         set /a FAIL+=1
         goto :summary
     )
-    echo   [OK]  Virtual environment created at .\venv
-    set /a PASS+=1
-) else (
-    echo   [OK]  Virtual environment already exists at .\venv
-    set /a PASS+=1
 )
+echo   [OK]  uv package manager ready
+set /a PASS+=1
 
 :: ===================================================================
-:: 3. INSTALL PYTHON DEPENDENCIES
+:: 3. INSTALL PYTHON DEPENDENCIES via uv sync
 :: ===================================================================
 echo.
 echo ----------------------------------------------------------------
-echo  [3/7]  Installing Python Dependencies ...
+echo  [3/7]  Installing Python Dependencies via uv sync ...
 echo ----------------------------------------------------------------
 
-venv\Scripts\pip.exe install --upgrade pip -q
-venv\Scripts\pip.exe install -r requirements.txt -q
-if %ERRORLEVEL% neq 0 (
-    echo   [FAIL] Failed to install Python packages
+uv sync
+if !ERRORLEVEL! neq 0 (
+    echo   [FAIL] Failed to install Python packages via uv
     set /a FAIL+=1
 ) else (
-    echo   [OK]  All Python packages installed from requirements.txt
+    echo   [OK]  All Python packages installed via uv sync
     set /a PASS+=1
 )
 
@@ -135,7 +132,7 @@ echo ----------------------------------------------------------------
 echo  [5/7]  Checking PostgreSQL Database Connection ...
 echo ----------------------------------------------------------------
 
-venv\Scripts\python.exe -c "import asyncio,asyncpg,sys;exec(\"async def c():\n try:\n  from dotenv import load_dotenv;import os;load_dotenv()\n  conn=await asyncpg.connect(os.environ['DATABASE_URL'],timeout=5)\n  v=await conn.fetchval('SELECT version()')\n  t=await conn.fetch(\\\"SELECT tablename FROM pg_tables WHERE schemaname='public'\\\")\n  print(f'OK|{v[:50]}|{len(t)} tables');await conn.close()\n except Exception as e:\n  print(f'FAIL|{e}')\nasyncio.run(c())\")" 2>nul
+uv run python -c "import asyncio,asyncpg,sys;exec(\"async def c():\n try:\n  from dotenv import load_dotenv;import os;load_dotenv()\n  conn=await asyncpg.connect(os.environ['DATABASE_URL'],timeout=5)\n  v=await conn.fetchval('SELECT version()')\n  t=await conn.fetch(\\\"SELECT tablename FROM pg_tables WHERE schemaname='public'\\\")\n  print(f'OK|{v[:50]}|{len(t)} tables');await conn.close()\n except Exception as e:\n  print(f'FAIL|{e}')\nasyncio.run(c())\")" 2>nul
 if %ERRORLEVEL% neq 0 (
     echo   [WARN] Database check could not run
     set /a WARN+=1
@@ -152,7 +149,7 @@ echo ----------------------------------------------------------------
 echo  [6/7]  Checking NAS (Synology) Connection ...
 echo ----------------------------------------------------------------
 
-venv\Scripts\python.exe -c "import httpx,sys;from dotenv import load_dotenv;import os;load_dotenv();urls=[(k,os.environ.get(k,'')) for k in ['NAS_LAN_URL','NAS_WAN_URL']];urls=[(k,v) for k,v in urls if v];[print(f'OK|{k}={v}') or sys.exit(0) for k,v in urls if (lambda r: r.status_code==200 and r.json().get('success'))(httpx.get(f'{v}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query',verify=False,timeout=5))];print('FAIL|unreachable')" 2>nul
+uv run python -c "import httpx,sys;from dotenv import load_dotenv;import os;load_dotenv();urls=[(k,os.environ.get(k,'')) for k in ['NAS_LAN_URL','NAS_WAN_URL']];urls=[(k,v) for k,v in urls if v];[print(f'OK|{k}={v}') or sys.exit(0) for k,v in urls if (lambda r: r.status_code==200 and r.json().get('success'))(httpx.get(f'{v}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query',verify=False,timeout=5))];print('FAIL|unreachable')" 2>nul
 if %ERRORLEVEL% neq 0 (
     echo   [WARN] NAS check could not run
     set /a WARN+=1
@@ -169,7 +166,7 @@ echo ----------------------------------------------------------------
 echo  [7/7]  Checking GPU Workstation (Ollama AI) ...
 echo ----------------------------------------------------------------
 
-venv\Scripts\python.exe -c "import httpx,sys;from dotenv import load_dotenv;import os;load_dotenv();urls=[(k,os.environ.get(k,'')) for k in ['OLLAMA_LAN_URL','OLLAMA_WAN_URL']];urls=[(k,v) for k,v in urls if v];[print(f'OK|{k}={v}|Models: {\", \".join([m[\"name\"] for m in httpx.get(f\"{v}/api/tags\",timeout=5).json().get(\"models\",[])][:5])}') or sys.exit(0) for k,v in urls if httpx.get(f'{v}/api/tags',timeout=5).status_code==200];print('FAIL|unreachable')" 2>nul
+uv run python -c "import httpx,sys;from dotenv import load_dotenv;import os;load_dotenv();urls=[(k,os.environ.get(k,'')) for k in ['OLLAMA_LAN_URL','OLLAMA_WAN_URL']];urls=[(k,v) for k,v in urls if v];[print(f'OK|{k}={v}|Models: {\", \".join([m[\"name\"] for m in httpx.get(f\"{v}/api/tags\",timeout=5).json().get(\"models\",[])][:5])}') or sys.exit(0) for k,v in urls if httpx.get(f'{v}/api/tags',timeout=5).status_code==200];print('FAIL|unreachable')" 2>nul
 if %ERRORLEVEL% neq 0 (
     echo   [WARN] Ollama check could not run
     set /a WARN+=1
@@ -211,5 +208,5 @@ echo   Starting Uvicorn server on http://0.0.0.0:8000 ...
 echo   Open your Telegram bot and type /start to begin!
 echo   Press Ctrl+C to stop the server.
 echo.
-venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 pause

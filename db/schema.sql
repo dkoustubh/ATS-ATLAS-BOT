@@ -46,9 +46,14 @@ CREATE TABLE IF NOT EXISTS uploads (
     file_type VARCHAR(20) NOT NULL, -- 'pdf', 'xlsx', 'pptx', 'image', 'text'
     comments TEXT,
     ai_summary TEXT,
+    metadata JSONB,
     embedding vector(768), -- Embedding vector for RAG (768 dimensions for nomic-embed-text)
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
+
+-- GIN index for fast metadata queries
+CREATE INDEX IF NOT EXISTS idx_uploads_metadata 
+ON uploads USING gin (metadata);
 
 -- Table to store HOD project updates
 CREATE TABLE IF NOT EXISTS project_status_updates (

@@ -23,6 +23,7 @@ from bot.feedback_agent import (
     answer_management_feedback_query, 
     compile_employee_activity_table
 )
+from bot.hermes_atlas_agent import atlas_agent
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ REG_NAME = 1
 UPLOAD_PROJECT = 2
 UPLOAD_FILE = 3
 UPLOAD_COMMENTS = 4
+UPLOAD_ANOTHER = 10
 
 # HOD Update States
 HOD_UPDATE_PROJECT = 5
@@ -44,6 +46,9 @@ RAG_ASK = 8
 
 # Email State
 EMAIL_KEYWORD = 9
+
+# Login State
+LOGIN_EMP_NO = 12
 
 async def log_chat(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, role: str, attachment_link: str = None):
     """
@@ -74,24 +79,87 @@ def get_role_keyboard(role: str) -> ReplyKeyboardMarkup:
     if role == "employee":
         keyboard = [
             ["📤 Upload Document"],
-            ["🔍 Search Docs", "❓ Ask RAG"]
+            ["🔍 Search Docs", "❓ Ask RAG"],
+            ["🤖 Atlas Agent"]
         ]
     elif role == "hod":
         keyboard = [
             ["📊 Dept Summary", "📈 Update Project"],
-            ["📁 View Projects", "⚠️ Dept Issues"]
+            ["📁 View Projects", "⚠️ Dept Issues"],
+            ["🤖 Atlas Agent"]
         ]
     elif role == "management":
         keyboard = [
             ["🗂 Project List", "📧 Email Scraper"],
-            ["❓ Ask RAG", "🔍 Search Docs"]
+            ["❓ Ask RAG", "🔍 Search Docs"],
+            ["🤖 Atlas Agent"]
         ]
     else: # admin
         keyboard = [
             ["🗂 Project List", "📤 Upload Document"],
-            ["📊 Dept Summary", "📧 Email Scraper"]
+            ["📊 Dept Summary", "📧 Email Scraper"],
+            ["🤖 Atlas Agent"]
         ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
+def get_role_inline_keyboard(role: str) -> InlineKeyboardMarkup:
+    """
+    Returns a custom persistent inline keyboard based on the user's role.
+    """
+    if role == "employee":
+        buttons = [
+            [InlineKeyboardButton("📤 Upload Document", callback_data="menu_upload")],
+            [InlineKeyboardButton("🔍 Search Docs", callback_data="menu_search"),
+             InlineKeyboardButton("❓ Ask RAG", callback_data="menu_ask")]
+        ]
+    elif role == "hod":
+        buttons = [
+            [InlineKeyboardButton("📊 Dept Summary", callback_data="menu_summarize"),
+             InlineKeyboardButton("📈 Update Project", callback_data="menu_projectupdate")],
+            [InlineKeyboardButton("📁 View Projects", callback_data="menu_projects"),
+             InlineKeyboardButton("⚠️ Dept Issues", callback_data="menu_issues")],
+            [InlineKeyboardButton("👥 View Employees", callback_data="menu_users")]
+        ]
+    elif role == "management":
+        buttons = [
+            [InlineKeyboardButton("🗂 Project List", callback_data="menu_projectlist"),
+             InlineKeyboardButton("📧 Email Scraper", callback_data="menu_email")],
+            [InlineKeyboardButton("❓ Ask RAG", callback_data="menu_ask"),
+             InlineKeyboardButton("🔍 Search Docs", callback_data="menu_search")]
+        ]
+    else: # admin
+        buttons = [
+            [InlineKeyboardButton("🗂 Project List", callback_data="menu_projectlist"),
+             InlineKeyboardButton("📤 Upload Document", callback_data="menu_upload")],
+            [InlineKeyboardButton("📊 Dept Summary", callback_data="menu_summarize"),
+             InlineKeyboardButton("📧 Email Scraper", callback_data="menu_email")],
+            [InlineKeyboardButton("⚙️ Admin Panel", callback_data="menu_admin")]
+        ]
+    return InlineKeyboardMarkup(buttons)
+
+async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Redirector for menu buttons that triggers the downstream commands.
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    data = query.data
+    logger.info(f"Menu callback received: {data}")
+    
+    if data == "menu_summarize":
+        return await hod_summarize_handler(update, context)
+    elif data == "menu_projects":
+        return await hod_projects_handler(update, context)
+    elif data == "menu_issues":
+        return await hod_issues_handler(update, context)
+    elif data == "menu_users":
+        return await hod_users_list_handler(update, context)
+    elif data == "menu_projectlist":
+        return await management_project_list_handler(update, context)
+    elif data == "menu_admin":
+        return await admin_start_handler(update, context)
+
 
 # --- Onboarding / Registration ---
 
@@ -119,7 +187,7 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             reply_txt,
             parse_mode="Markdown",
-            reply_markup=get_role_keyboard(role)
+            reply_markup=get_role_inline_keyboard(role)
         )
         await log_chat(update, context, reply_txt, "bot")
         return ConversationHandler.END
@@ -136,6 +204,23 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await log_chat(update, context, reply_txt, "bot")
         return REG_NAME
+
+async def login_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Handler for /login command. Clears session and re-prompts for identity.
+    """
+    await log_chat(update, context, "/login", "user")
+    
+    context.user_data.clear()
+    
+    reply_txt = (
+        "🔒 *ATS ATLAS BOT - Re-authentication*\n\n"
+        "Your session has been reset. Please verify your identity again.\n"
+        "Please reply with your *Full Name* or *Employee Code* (e.g., `E562`):"
+    )
+    await update.message.reply_text(reply_txt, parse_mode="Markdown")
+    await log_chat(update, context, reply_txt, "bot")
+    return REG_NAME
 
 async def register_name_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
@@ -265,7 +350,7 @@ async def register_confirm_callback_handler(update: Update, context: ContextType
             await context.bot.send_message(
                 chat_id=telegram_id,
                 text=menu_txt,
-                reply_markup=get_role_keyboard(role)
+                reply_markup=get_role_inline_keyboard(role)
             )
             await log_chat(update, context, menu_txt, "bot")
             
@@ -313,30 +398,53 @@ async def register_retry_callback_handler(update: Update, context: ContextTypes.
 @check_role(["employee", "hod", "admin", "management"])
 async def upload_start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Starts upload document flow.
+    Starts upload document flow. Works for /upload command, "📤 Upload Document" text, and menu_upload callback.
     """
     user = context.user_data.get("user", {})
     log_interaction_event(user.get("employee_id"), "command", {"command": "/upload"})
-    await log_chat(update, context, update.message.text, "user")
+    
+    msg = update.effective_message
+    text = msg.text if msg else "/upload"
+    await log_chat(update, context, text, "user")
+    
+    context.user_data.pop("upload_search_message_id", None)
     
     reply_txt = (
         f"📂 *Step 1: Select Project*\n"
         f"Please type the name or code of the project for this document:"
     )
-    await update.message.reply_text(reply_txt)
+    await msg.reply_text(reply_txt, parse_mode="Markdown")
     await log_chat(update, context, reply_txt, "bot")
     return UPLOAD_PROJECT
 
 async def upload_project_search_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Searches projects based on query and displays inline buttons.
+    Refines results in-place as the user types more characters (min 2 chars).
     """
     user = context.user_data.get("user", {})
-    query = update.message.text.strip()
+    raw = update.message.text.strip()
+    
+    # Handle /cancel explicitly
+    if raw.lower() == "/cancel":
+        return await cancel_handler(update, context)
+    
+    query = raw[1:] if raw.startswith("/") else raw
+    
     log_interaction_event(user.get("employee_id"), "project_search", {"query": query})
-    await log_chat(update, context, query, "user")
+    await log_chat(update, context, raw, "user")
+    
+    if len(query) < 2:
+        reply_txt = (
+            "🔍 Please type at least 2 characters to search.\n"
+            "Type `/cancel` to abort:"
+        )
+        await update.message.reply_text(reply_txt)
+        await log_chat(update, context, reply_txt, "bot")
+        return UPLOAD_PROJECT
     
     projects = excel_loader.search_projects(query, limit=5)
+    chat_id = update.message.chat_id
     
     if not projects:
         reply_txt = (
@@ -345,18 +453,31 @@ async def upload_project_search_handler(update: Update, context: ContextTypes.DE
         )
         await update.message.reply_text(reply_txt)
         await log_chat(update, context, reply_txt, "bot")
+        context.user_data.pop("upload_search_message_id", None)
         return UPLOAD_PROJECT
-        
+    
     buttons = []
     for p in projects:
         buttons.append([InlineKeyboardButton(f"{p['code']} - {p['name']}", callback_data=f"up_proj:{p['code']}")])
-        
+    
     reply_markup = InlineKeyboardMarkup(buttons)
-    reply_txt = "Select the correct project from the list below:"
-    await update.message.reply_text(
-        reply_txt,
-        reply_markup=reply_markup
-    )
+    reply_txt = f"🔍 Results for \"{query}\":\nSelect a project below (or type more to refine):"
+    
+    prev_msg_id = context.user_data.get("upload_search_message_id")
+    
+    if prev_msg_id:
+        try:
+            await context.bot.edit_message_text(
+                reply_txt, chat_id=chat_id, message_id=prev_msg_id,
+                reply_markup=reply_markup
+            )
+        except Exception:
+            prev_msg_id = None
+    
+    if not prev_msg_id:
+        sent = await update.message.reply_text(reply_txt, reply_markup=reply_markup)
+        context.user_data["upload_search_message_id"] = sent.message_id
+    
     await log_chat(update, context, reply_txt, "bot")
     return UPLOAD_PROJECT
 
@@ -372,6 +493,7 @@ async def upload_project_callback_handler(update: Update, context: ContextTypes.
     
     context.user_data["upload_project_code"] = project_code
     context.user_data["upload_project_name"] = proj["name"]
+    context.user_data.pop("upload_search_message_id", None)
     
     await log_chat(update, context, f"[Selected Project: {project_code}]", "user")
     
@@ -437,6 +559,21 @@ async def upload_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     await log_chat(update, context, reply_txt, "bot")
     return UPLOAD_COMMENTS
 
+def _truncate_with_summary(text: str, summary: str, max_len: int = 4000) -> tuple[str, str]:
+    """Ensure total message fits Telegram's limit by truncating the ai_summary.
+    Returns (truncated_message, truncated_summary)."""
+    # Calculate max space left for summary after removing text's fixed overhead
+    fixed_overhead = len(text) - len(summary)
+    max_summary_len = max_len - fixed_overhead - 50  # 50 char safety margin
+    if max_summary_len < 100:
+        max_summary_len = 100
+    if len(summary) > max_summary_len:
+        truncated = summary[:max_summary_len] + "\n\n... (summary truncated due to Telegram length limits)"
+        text = text.replace(summary, truncated)
+        return text, truncated
+    return text, summary
+
+
 async def upload_save_file(update: Update, context: ContextTypes.DEFAULT_TYPE, comments: str = ""):
     """
     Helper function to upload file to NAS, index in Database, run feedback analysis, and alert HOD.
@@ -461,7 +598,7 @@ async def upload_save_file(update: Update, context: ContextTypes.DEFAULT_TYPE, c
     try:
         # 1. Upload to NAS
         nas_path = await upload_file_to_nas(
-            file_bytes, filename, dept, emp_name, proj_name, file_type
+            file_bytes, filename, dept, emp_name, proj_code, proj_name
         )
         
         if status_msg:
@@ -526,6 +663,7 @@ async def upload_save_file(update: Update, context: ContextTypes.DEFAULT_TYPE, c
                         f"💬 *Uploader Comments:* \"{comments}\"\n\n"
                         f"🤖 *AI Summary:* \n{ai_summary}"
                     )
+                    alert_txt, _ = _truncate_with_summary(alert_txt, ai_summary)
                     await context.bot.send_message(
                         chat_id=hod_chat_id,
                         text=alert_txt,
@@ -542,28 +680,52 @@ async def upload_save_file(update: Update, context: ContextTypes.DEFAULT_TYPE, c
             f"🔗 *NAS Path:* `{nas_path}`\n\n"
             f"🤖 *AI Summary:* \n{ai_summary}"
         )
+        success_txt, ai_summary = _truncate_with_summary(success_txt, ai_summary)
         
-        # Inline button for deleting index
-        keyboard = [[InlineKeyboardButton("🗑 Delete Index", callback_data=f"delete_idx:{upload_id}")]]
+        # Inline buttons: Delete Index + Upload Another / Done
+        keyboard = [
+            [InlineKeyboardButton("📤 Upload Another", callback_data="upload_another")],
+            [InlineKeyboardButton("✅ Done", callback_data="upload_done")],
+            [InlineKeyboardButton("🗑 Delete Index", callback_data=f"delete_idx:{upload_id}")]
+        ]
         reply_markup = InlineKeyboardMarkup(keyboard)
         
         if status_msg:
-            await status_msg.edit_text(success_txt, parse_mode="Markdown", reply_markup=reply_markup)
-            await log_chat(update, context, success_txt, "bot")
+            chat_id = update.effective_chat.id
+            # Telegram has a 4096 char limit; split if needed
+            if len(success_txt) > 4000:
+                parts = [success_txt[i:i+4000] for i in range(0, len(success_txt), 4000)]
+                await status_msg.edit_text(parts[0], parse_mode="Markdown")
+                await log_chat(update, context, parts[0], "bot")
+                for idx, part in enumerate(parts[1:]):
+                    if idx == len(parts) - 2:  # last part gets buttons
+                        await context.bot.send_message(chat_id=chat_id, text=part, parse_mode="Markdown", reply_markup=reply_markup)
+                    else:
+                        await context.bot.send_message(chat_id=chat_id, text=part, parse_mode="Markdown")
+                    await log_chat(update, context, part, "bot")
+            else:
+                await status_msg.edit_text(success_txt, parse_mode="Markdown", reply_markup=reply_markup)
+                await log_chat(update, context, success_txt, "bot")
             
     except Exception as e:
         logger.error(f"Error processing upload: {e}")
-        error_msg = f"❌ *Upload Failed!*\n\nError: `{str(e)}`"
-        if status_msg:
-            await status_msg.edit_text(error_msg, parse_mode="Markdown")
-            await log_chat(update, context, error_msg, "bot")
+        err_str = str(e)
+        if "Message_too_long" in err_str:
+            msg = (
+                "✅ *Document uploaded and indexed!*\n\n"
+                "ℹ️ The AI summary was too long for a single Telegram message. "
+                "You can ask me about the document's contents."
+            )
         else:
-            if update.message:
-                await update.message.reply_text(error_msg, parse_mode="Markdown")
-                await log_chat(update, context, error_msg, "bot")
+            msg = f"❌ *Upload Failed!*\n\nError: `{err_str}`"
+        if status_msg:
+            await status_msg.edit_text(msg, parse_mode="Markdown")
+        elif update.message:
+            await update.message.reply_text(msg, parse_mode="Markdown")
+        await log_chat(update, context, msg, "bot")
                 
-    # Clean user_data
-    for key in ["upload_project_code", "upload_project_name", "upload_file_bytes", "upload_filename", "upload_file_type"]:
+    # Clean file-specific data (keep project data for multi-upload)
+    for key in ["upload_file_bytes", "upload_filename", "upload_file_type"]:
         context.user_data.pop(key, None)
 
 async def upload_comments_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -573,7 +735,7 @@ async def upload_comments_handler(update: Update, context: ContextTypes.DEFAULT_
     comments = update.message.text.strip()
     await log_chat(update, context, comments, "user")
     await upload_save_file(update, context, comments)
-    return ConversationHandler.END
+    return UPLOAD_ANOTHER
 
 async def upload_skip_comments_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
@@ -584,6 +746,49 @@ async def upload_skip_comments_callback(update: Update, context: ContextTypes.DE
     await log_chat(update, context, "[Skipped Comments Callback]", "user")
     await query.edit_message_reply_markup(reply_markup=None)
     await upload_save_file(update, context, "")
+    return UPLOAD_ANOTHER
+
+async def upload_another_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Handles 'Upload Another' — goes back to file upload step with same project.
+    """
+    query = update.callback_query
+    await query.answer()
+    await log_chat(update, context, "[Upload Another File]", "user")
+    
+    # Clear file-specific data, keep project data
+    for key in ["upload_file_bytes", "upload_filename", "upload_file_type", "upload_search_message_id"]:
+        context.user_data.pop(key, None)
+    
+    proj_code = context.user_data.get("upload_project_code", "?")
+    proj_name = context.user_data.get("upload_project_name", "?")
+    
+    reply_txt = (
+        f"📂 *Upload Another File*\n"
+        f"Project: *{proj_code} - {proj_name}*\n\n"
+        f"Please send the file (PDF, XLSX, PPTX, TXT, or Image):"
+    )
+    await query.edit_message_reply_markup(reply_markup=None)
+    await query.message.reply_text(reply_txt, parse_mode="Markdown")
+    await log_chat(update, context, reply_txt, "bot")
+    return UPLOAD_FILE
+
+async def upload_done_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Handles 'Done' — cleans up and ends the conversation.
+    """
+    query = update.callback_query
+    await query.answer()
+    await log_chat(update, context, "[Upload Complete]", "user")
+    
+    # Clean all upload data
+    for key in ["upload_project_code", "upload_project_name", "upload_file_bytes", "upload_filename", "upload_file_type", "upload_search_message_id"]:
+        context.user_data.pop(key, None)
+    
+    await query.edit_message_reply_markup(reply_markup=None)
+    reply_txt = "✅ Upload complete. You can continue using the menu below."
+    await query.message.reply_text(reply_txt)
+    await log_chat(update, context, reply_txt, "bot")
     return ConversationHandler.END
 
 # --- HOD Update Progress Conversation ---
@@ -596,13 +801,16 @@ async def hod_update_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = context.user_data["user"]
     dept = user["department_name"]
     log_interaction_event(user.get("employee_id"), "command", {"command": "/projectupdate"})
-    await log_chat(update, context, update.message.text, "user")
+    
+    msg = update.effective_message
+    text = msg.text if msg else "/projectupdate"
+    await log_chat(update, context, text, "user")
     
     reply_txt = (
         f"📈 *Update Project Progress* (Dept: {dept})\n\n"
         f"Please type the name or code of the project to update:"
     )
-    await update.message.reply_text(reply_txt)
+    await msg.reply_text(reply_txt, parse_mode="Markdown")
     await log_chat(update, context, reply_txt, "bot")
     return HOD_UPDATE_PROJECT
 
@@ -727,13 +935,16 @@ async def ask_start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     user = context.user_data.get("user", {})
     log_interaction_event(user.get("employee_id"), "command", {"command": "/ask"})
-    await log_chat(update, context, update.message.text, "user")
+    
+    msg = update.effective_message
+    text = msg.text if msg else "/ask"
+    await log_chat(update, context, text, "user")
     
     reply_txt = (
         "❓ *Ask ATLAS AI*\n\n"
         "Ask a question about project documents (e.g. 'What height clearance is required for Mahindra?'):"
     )
-    await update.message.reply_text(
+    await msg.reply_text(
         reply_txt,
         parse_mode="Markdown"
     )
@@ -756,32 +967,111 @@ async def ask_query_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_feedback_query = any(k in question_lower for k in feedback_keywords)
     
     if is_feedback_query and user.get("role") in ["management", "admin", "hod"]:
-        status_msg = await update.message.reply_text("🤖 *ATLAS Decision Support Agent* is compiling strategic recommendation...")
-        await log_chat(update, context, "🤖 *ATLAS Decision Support Agent* is compiling strategic recommendation...", "bot")
         try:
             answer = await answer_management_feedback_query(question)
-            await status_msg.edit_text(answer, parse_mode="Markdown" if "**" in answer else None)
-            await log_chat(update, context, answer, "bot")
+            if len(answer) > 4000:
+                parts = [answer[i:i+4000] for i in range(0, len(answer), 4000)]
+                await update.message.reply_text(parts[0], parse_mode="Markdown" if "**" in parts[0] else None)
+                await log_chat(update, context, parts[0], "bot")
+                for part in parts[1:]:
+                    await update.message.reply_text(part, parse_mode="Markdown" if "**" in part else None)
+                    await log_chat(update, context, part, "bot")
+            else:
+                await update.message.reply_text(answer, parse_mode="Markdown" if "**" in answer else None)
+                await log_chat(update, context, answer, "bot")
         except Exception as e:
             logger.error(f"Error in Decision Support feedback routing: {e}")
-            await status_msg.edit_text(f"❌ Error compiling feedback recommendation: {e}")
-            await log_chat(update, context, f"❌ Error compiling feedback recommendation: {e}", "bot")
+            await update.message.reply_text(f"❌ Error: {e}")
+            await log_chat(update, context, f"❌ Error: {e}", "bot")
         return ConversationHandler.END
-        
-    status_msg = await update.message.reply_text("🔍 Searching document memory and composing answer...")
-    await log_chat(update, context, "🔍 Searching document memory and composing answer...", "bot")
-    
+
     try:
-        answer = await generate_rag_answer(question)
-        await status_msg.edit_text(answer)
-        await log_chat(update, context, answer, "bot")
+        from ai.engine import generate_ai_answer
+        answer = await generate_ai_answer(question)
+        # Telegram has a 4096 char limit; split if needed
+        if len(answer) > 4000:
+            parts = [answer[i:i+4000] for i in range(0, len(answer), 4000)]
+            await update.message.reply_text(parts[0], parse_mode="Markdown")
+            await log_chat(update, context, parts[0], "bot")
+            for part in parts[1:]:
+                await update.message.reply_text(part, parse_mode="Markdown")
+                await log_chat(update, context, part, "bot")
+        else:
+            await update.message.reply_text(answer, parse_mode="Markdown")
+            await log_chat(update, context, answer, "bot")
     except Exception as e:
-        logger.error(f"RAG search error: {e}")
-        err_txt = f"❌ Error during search: {e}"
-        await status_msg.edit_text(err_txt)
+        logger.error(f"AI query error: {e}")
+        err_txt = f"❌ Error: {e}"
+        await update.message.reply_text(err_txt)
         await log_chat(update, context, err_txt, "bot")
         
     return ConversationHandler.END
+
+# --- Atlas Hermes Agent Command ---
+
+@check_role(["employee", "hod", "management", "admin"])
+async def agent_start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Routes user queries through the Hermes Atlas Agent for autonomous multi-step task execution.
+    """
+    user = context.user_data.get("user", {})
+    log_interaction_event(user.get("employee_id"), "command", {"command": "/agent"})
+    
+    msg = update.effective_message
+    text = msg.text if msg else "/agent"
+    await log_chat(update, context, text, "user")
+    
+    # Extract query after /agent command or use the full text
+    query = text
+    if text.startswith("/agent"):
+        query = text[len("/agent"):].strip()
+    
+    if not query:
+        reply_txt = (
+            "🤖 *Atlas Agent*\n\n"
+            "I'm an autonomous AI assistant with access to all Atlas systems. "
+            "I can search documents, query project databases, generate reports, "
+            "and orchestrate multi-step tasks.\n\n"
+            "*Example queries:*\n"
+            "• Summarize all department blockers and generate a management report\n"
+            "• Show me the latest uploads for project 0022A252\n"
+            "• What is the status of all IT - Software projects?\n"
+            "• Generate a department activity summary\n\n"
+            "Type `/agent <your query>` to start:"
+        )
+        await msg.reply_text(reply_txt, parse_mode="Markdown")
+        await log_chat(update, context, reply_txt, "bot")
+        return
+    
+    status_msg = await msg.reply_text("🤖 *Atlas Agent is thinking...*", parse_mode="Markdown")
+    await log_chat(update, context, "🤖 Atlas Agent is thinking...", "bot")
+    
+    try:
+        user_info = {
+            "employee_name": user.get("employee_name"),
+            "department_name": user.get("department_name"),
+            "role": user.get("role"),
+            "employee_id": user.get("employee_id"),
+        }
+        response = await atlas_agent.ask(query, user_info)
+        
+        # Telegram has a 4096 char limit; split if needed
+        if len(response) > 4000:
+            parts = [response[i:i+4000] for i in range(0, len(response), 4000)]
+            await status_msg.edit_text(parts[0], parse_mode="Markdown")
+            await log_chat(update, context, parts[0], "bot")
+            for part in parts[1:]:
+                await msg.reply_text(part, parse_mode="Markdown")
+                await log_chat(update, context, part, "bot")
+        else:
+            await status_msg.edit_text(response, parse_mode="Markdown")
+            await log_chat(update, context, response, "bot")
+            
+    except Exception as e:
+        logger.error(f"Atlas Agent error: {e}", exc_info=True)
+        err_txt = f"🤖 *Atlas Agent encountered an error:*\n```\n{str(e)}\n```"
+        await status_msg.edit_text(err_txt, parse_mode="Markdown")
+        await log_chat(update, context, err_txt, "bot")
 
 # --- Email Scraper Conversation ---
 
@@ -792,13 +1082,16 @@ async def email_start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     """
     user = context.user_data.get("user", {})
     log_interaction_event(user.get("employee_id"), "command", {"command": "/email"})
-    await log_chat(update, context, update.message.text, "user")
+    
+    msg = update.effective_message
+    text = msg.text if msg else "/email"
+    await log_chat(update, context, text, "user")
     
     reply_txt = (
         "📧 *Email Search & Summarizer*\n\n"
         "Enter a keyword or project name to search and summarize emails (e.g., 'mahindra'):"
     )
-    await update.message.reply_text(
+    await msg.reply_text(
         reply_txt,
         parse_mode="Markdown"
     )
@@ -855,7 +1148,7 @@ async def cancel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # --- HOD Commands & Dynamic Employee Command ---
 
-@check_role(["hod", "admin", "management"])
+@check_role(["employee", "hod", "admin", "management"])
 async def hod_projects_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Lists projects associated with the HOD's department.
@@ -864,6 +1157,8 @@ async def hod_projects_handler(update: Update, context: ContextTypes.DEFAULT_TYP
     dept = user["department_name"]
     log_interaction_event(user.get("employee_id"), "command", {"command": "/projects"})
     await log_chat(update, context, "/projects", "user")
+    
+    msg = update.effective_message
     
     sql = """
         SELECT DISTINCT project_code, project_name 
@@ -879,7 +1174,7 @@ async def hod_projects_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         rows = await db.fetch(sql, dept)
         if not rows:
             reply_txt = f"No active projects found for department: {dept}."
-            await update.message.reply_text(reply_txt)
+            await msg.reply_text(reply_txt)
             await log_chat(update, context, reply_txt, "bot")
             return
             
@@ -887,12 +1182,12 @@ async def hod_projects_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         for r in rows:
             txt += f"• `{r['project_code']}` - *{r['project_name']}*\n"
             
-        await update.message.reply_text(txt, parse_mode="Markdown")
+        await msg.reply_text(txt, parse_mode="Markdown")
         await log_chat(update, context, txt, "bot")
     except Exception as e:
         logger.error(f"HOD projects query error: {e}")
         reply_txt = "Error loading projects."
-        await update.message.reply_text(reply_txt)
+        await msg.reply_text(reply_txt)
         await log_chat(update, context, reply_txt, "bot")
 
 @check_role(["hod", "admin", "management"])
@@ -905,7 +1200,8 @@ async def hod_summarize_handler(update: Update, context: ContextTypes.DEFAULT_TY
     log_interaction_event(user.get("employee_id"), "command", {"command": "/summarize"})
     await log_chat(update, context, "/summarize", "user")
     
-    status_msg = await update.message.reply_text("📊 Compiling department summary...")
+    msg = update.effective_message
+    status_msg = await msg.reply_text("📊 Compiling department summary...")
     await log_chat(update, context, "📊 Compiling department summary...", "bot")
     
     sql_updates = """
@@ -964,6 +1260,8 @@ async def hod_issues_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     log_interaction_event(user.get("employee_id"), "command", {"command": "/issues"})
     await log_chat(update, context, "/issues", "user")
     
+    msg = update.effective_message
+    
     sql = """
         SELECT project_code, project_name, comments, created_at 
         FROM project_status_updates 
@@ -976,7 +1274,7 @@ async def hod_issues_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         rows = await db.fetch(sql, dept)
         if not rows:
             reply_txt = "No recent updates found for issues analysis."
-            await update.message.reply_text(reply_txt)
+            await msg.reply_text(reply_txt)
             await log_chat(update, context, reply_txt, "bot")
             return
             
@@ -988,12 +1286,12 @@ async def hod_issues_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         issues = await ask_llm(prompt, context_str)
         
         reply_txt = f"⚠️ *Department Issues Analysis: {dept}*\n\n{issues}"
-        await update.message.reply_text(reply_txt, parse_mode="Markdown" if "**" in issues else None)
+        await msg.reply_text(reply_txt, parse_mode="Markdown" if "**" in issues else None)
         await log_chat(update, context, reply_txt, "bot")
     except Exception as e:
         logger.error(f"HOD issues query error: {e}")
         reply_txt = "Error compiling issues."
-        await update.message.reply_text(reply_txt)
+        await msg.reply_text(reply_txt)
         await log_chat(update, context, reply_txt, "bot")
 
 @check_role(["hod", "admin", "management"])
@@ -1077,11 +1375,12 @@ async def management_project_list_handler(update: Update, context: ContextTypes.
     log_interaction_event(user.get("employee_id"), "command", {"command": "/projectlist"})
     await log_chat(update, context, "/projectlist", "user")
     
+    msg = update.effective_message
     projects = excel_loader.projects
     
     if not projects:
         reply_txt = "No projects loaded."
-        await update.message.reply_text(reply_txt)
+        await msg.reply_text(reply_txt)
         await log_chat(update, context, reply_txt, "bot")
         return
         
@@ -1094,7 +1393,7 @@ async def management_project_list_handler(update: Update, context: ContextTypes.
         "🗂 *Management Project Dashboard*\n\n"
         "Click on any project to view involved departments and status updates:"
     )
-    await update.message.reply_text(
+    await msg.reply_text(
         reply_txt,
         parse_mode="Markdown",
         reply_markup=reply_markup
@@ -1330,7 +1629,7 @@ async def new_session_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["user"] = saved_user
         
     txt = "🔄 *Session Reset!*\nYour conversational state has been cleared.\n\nChoose an action from the menu below:"
-    keyboard = get_role_keyboard(saved_user.get("role", "employee") if saved_user else "employee")
+    keyboard = get_role_inline_keyboard(saved_user.get("role", "employee") if saved_user else "employee")
     
     await update.message.reply_text(txt, parse_mode="Markdown", reply_markup=keyboard)
     await log_chat(update, context, txt, "bot")
@@ -1478,12 +1777,13 @@ async def hod_users_list_handler(update: Update, context: ContextTypes.DEFAULT_T
     log_interaction_event(user.get("employee_id"), "command", {"command": "/users"})
     await log_chat(update, context, "/users", "user")
     
+    msg = update.effective_message
     sql = "SELECT employee_id, employee_name FROM master_employees WHERE department_name = $1 ORDER BY employee_name;"
     try:
         rows = await db.fetch(sql, dept)
         if not rows:
             reply_txt = f"No employees found in department: {dept}."
-            await update.message.reply_text(reply_txt)
+            await msg.reply_text(reply_txt)
             await log_chat(update, context, reply_txt, "bot")
             return
             
@@ -1498,11 +1798,11 @@ async def hod_users_list_handler(update: Update, context: ContextTypes.DEFAULT_T
             
         reply_markup = InlineKeyboardMarkup(buttons)
         reply_txt = f"👥 *Department Employees:* `{dept}`\n\nClick on any employee to view their project activity report:"
-        await update.message.reply_text(reply_txt, parse_mode="Markdown", reply_markup=reply_markup)
+        await msg.reply_text(reply_txt, parse_mode="Markdown", reply_markup=reply_markup)
         await log_chat(update, context, reply_txt, "bot")
     except Exception as e:
         logger.error(f"Error loading department employees: {e}")
-        await update.message.reply_text("Error loading department employees.")
+        await msg.reply_text("Error loading department employees.")
 
 async def hod_view_emp_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
@@ -1551,37 +1851,92 @@ async def hod_view_emp_callback_handler(update: Update, context: ContextTypes.DE
 
 async def text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Handles menu buttons click or default text fallback.
+    Global ChatGPT-style handler — direct reply, no "Thinking..." intermediate.
     """
+    user = context.user_data.get("user")
+    if not user:
+        await start_handler(update, context)
+        return
+
     text = update.message.text.strip()
-    user = context.user_data.get("user", {})
-    emp_id = user.get("employee_id")
-    
-    log_interaction_event(emp_id, "text_message", {"text": text})
     await log_chat(update, context, text, "user")
-    
-    if text == "📤 Upload Document":
-        return await upload_start_handler(update, context)
-    elif text == "📈 Update Project":
-        return await hod_update_start(update, context)
-    elif text == "❓ Ask RAG":
-        return await ask_start_handler(update, context)
-    elif text == "📧 Email Scraper":
-        return await email_start_handler(update, context)
-    elif text == "📁 View Projects":
-        return await hod_projects_handler(update, context)
-    elif text == "📊 Dept Summary":
-        return await hod_summarize_handler(update, context)
-    elif text == "⚠️ Dept Issues":
-        return await hod_issues_handler(update, context)
-    elif text == "🗂 Project List":
-        return await management_project_list_handler(update, context)
-    elif text == "🔍 Search Docs":
-        reply_txt = "🔍 Use `/ask <your query>` to search documents using RAG."
-        await update.message.reply_text(reply_txt)
-        await log_chat(update, context, reply_txt, "bot")
-    elif text.startswith("/"):
-        return await dynamic_employee_lookup_handler(update, context)
+
+    try:
+        from ai.engine import generate_ai_answer, generate_chat_response
+        from chatbot.intents import classify_intent, GREETING, CASUAL_CHAT, HELP, INCOMPLETE, DEPT_QUERY, QUERY
+        from chatbot.greeting_handler import get_predefined_reply
+        from chatbot.rewriter import rewrite_query
+        from chatbot.fallback import get_incomplete_response
+        from chatbot.department_query import _load_departments, _extract_department, get_department_summary_text
+
+        intent = classify_intent(text)
+        user_name = user.get("employee_name", "") if isinstance(user, dict) else ""
+
+        # --- Path 1: Incomplete / gibberish ---
+        if intent == INCOMPLETE:
+            answer = get_incomplete_response()
+
+        # --- Path 2: Greetings / casual chat / help (predefined QA, fallback to LLM) ---
+        elif intent in (GREETING, CASUAL_CHAT, HELP):
+            predefined = get_predefined_reply(text)
+            if predefined:
+                answer = predefined
+            else:
+                answer = await generate_chat_response(text, user_name)
+
+        # --- Path 3: Department queries ("updates in sales", "summary of mechanical") ---
+        elif intent == DEPT_QUERY:
+            departments = await _load_departments()
+            dept_name = _extract_department(text, departments)
+            if dept_name:
+                dept_data = await get_department_summary_text(dept_name)
+                if dept_data:
+                    from rag.ollama import ask_llm
+                    prompt = (
+                        f"Generate a concise executive summary of this department's status.\n"
+                        f"Include: (1) active projects and progress, "
+                        f"(2) recent document uploads and deliverables, "
+                        f"(3) any issues or blockers that need attention.\n"
+                        f"Be professional and concise."
+                    )
+                    answer = await ask_llm(prompt, dept_data)
+                    answer = f"📊 *Department Summary: {dept_name}*\n\n{answer}"
+                else:
+                    answer = f"No data found for the *{dept_name}* department."
+            else:
+                answer = await generate_chat_response(text, user_name)
+
+        # --- Path 4: Enterprise queries (RFQ, documents, general) → rewrite → RAG ---
+        else:
+            rewritten = await rewrite_query(text)
+            answer = await generate_ai_answer(rewritten)
+
+            # Safety net: RAG says "I don't know" → check if it's actually conversational
+            if "don't have that information" in answer or "don't know" in answer.lower():
+                chat_retry = await generate_chat_response(text, user_name)
+                if len(chat_retry) > 10:
+                    answer = chat_retry
+
+        # Telegram has a 4096 char limit; split if needed
+        if len(answer) > 4000:
+            parts = [answer[i:i+4000] for i in range(0, len(answer), 4000)]
+            await update.message.reply_text(parts[0], parse_mode="Markdown")
+            await log_chat(update, context, parts[0], "bot")
+            for part in parts[1:]:
+                await update.message.reply_text(part, parse_mode="Markdown")
+                await log_chat(update, context, part, "bot")
+        else:
+            await update.message.reply_text(answer, parse_mode="Markdown")
+            await log_chat(update, context, answer, "bot")
+
+    except Exception as e:
+        logger.error(f"text_message_handler error: {e}")
+        try:
+            from rag.search import generate_rag_answer
+            answer = await generate_rag_answer(text)
+            await reply.edit_text(answer, parse_mode="Markdown")
+        except Exception as e2:
+            await reply.edit_text(f"❌ Sorry, something went wrong: {e2}")
 
 # --- Phase 3 Admin Verification & Panel ---
 
@@ -1592,7 +1947,7 @@ async def admin_start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     Handles /admin command. If password is provided in command, authenticates immediately.
     Otherwise, starts the password prompt conversation.
     """
-    message = update.message
+    message = update.effective_message
     if not message:
         return ConversationHandler.END
         
@@ -1664,7 +2019,7 @@ async def management_start_handler(update: Update, context: ContextTypes.DEFAULT
     Handles /management command. If password is provided in command, authenticates immediately.
     Otherwise, starts the password prompt conversation.
     """
-    message = update.message
+    message = update.effective_message
     if not message:
         return ConversationHandler.END
         
@@ -1694,7 +2049,7 @@ async def management_start_handler(update: Update, context: ContextTypes.DEFAULT
         await log_chat(update, context, f"/management {text[1]}", "user")
         
         reply_txt = "✅ *Authentication Successful!* You have been granted Management rights."
-        await message.reply_text(reply_txt, parse_mode="Markdown", reply_markup=get_role_keyboard("management"))
+        await message.reply_text(reply_txt, parse_mode="Markdown", reply_markup=get_role_inline_keyboard("management"))
         await log_chat(update, context, reply_txt, "bot")
         return ConversationHandler.END
 
@@ -1725,7 +2080,7 @@ async def management_password_handler(update: Update, context: ContextTypes.DEFA
         log_interaction_event(user.get("employee_id"), "management_auth_success", {})
         
         success_txt = "✅ *Authentication Successful!* You have been granted Management rights."
-        await update.message.reply_text(success_txt, parse_mode="Markdown", reply_markup=get_role_keyboard("management"))
+        await update.message.reply_text(success_txt, parse_mode="Markdown", reply_markup=get_role_inline_keyboard("management"))
         await log_chat(update, context, success_txt, "bot")
         return ConversationHandler.END
     else:

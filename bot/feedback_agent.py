@@ -28,7 +28,7 @@ async def log_feedback_event(
     to determine sentiment and expansion scope, then stores it in Agents/feedback_history.json.
     """
     try:
-        chat_model, _, _ = await select_models()
+        chat_model, _, _, _ = await select_models()
         base_url = await get_ollama_base_url()
         
         prompt = (
@@ -222,7 +222,7 @@ async def answer_management_feedback_query(question: str) -> str:
             )
         feedbacks_text = "\n".join(lines)
         
-        chat_model, _, _ = await select_models()
+        chat_model, _, _, _ = await select_models()
         base_url = await get_ollama_base_url()
         
         prompt = (

@@ -8,3 +8,4 @@ chat_cache/
 Agents/*/interactions.json
 Agents/*/profile.json
 Agents/feedback_history.json
+bot_output.log

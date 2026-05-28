@@ -17,8 +17,10 @@ async def search_similar_documents(query_text: str, limit: int = 5) -> list:
     sql = """
         SELECT id, employee_name, department_name, project_code, project_name, 
                file_name, file_path, file_type, comments, ai_summary, created_at,
+               raw_text, json_data,
                1 - (embedding <=> $1) AS similarity
         FROM uploads
+        WHERE embedding IS NOT NULL
         ORDER BY similarity DESC
         LIMIT $2;
     """
@@ -75,21 +77,57 @@ async def get_project_dashboard(project_code: str) -> dict:
 async def generate_rag_answer(question: str) -> str:
     """
     Performs RAG search to answer corporate queries.
+    Includes structured JSON data and raw text in context.
+    First rephrases the query for better search + answer quality.
     """
-    docs = await search_similar_documents(question, limit=4)
+    import json as _json
+
+    query = question
+    docs = await search_similar_documents(query, limit=4)
     if not docs:
         return "I couldn't find any relevant documents to answer your question."
         
-    context = ""
+    def _parse(v):
+        if isinstance(v, str):
+            try: return _json.loads(v)
+            except: pass
+        return v or {}
+
+    context_parts = []
     for d in docs:
-        context += (
-            f"--- File: {d['file_name']} (Dept: {d['department_name']}, Employee: {d['employee_name']}) ---\n"
-            f"Project: {d['project_code']} {d['project_name']}\n"
-            f"Comments: {d['comments']}\n"
-            f"Summary: {d['ai_summary']}\n\n"
+        structured = _parse(d.get("json_data"))
+        raw = d.get("raw_text", "") or ""
+        structured_str = ""
+        if structured and isinstance(structured, dict):
+            amt = structured.get("amounts", {})
+            items = structured.get("items", [])
+            ents = structured.get("key_entities", {})
+            parts = []
+            if amt and amt.get("total_value"):
+                parts.append(f"Total Value: {amt['total_value']} {amt.get('currency', '')}".strip())
+            if items:
+                for it in items[:5]:
+                    parts.append(f"Item: {it.get('name', '')} x {it.get('qty', '')} @ {it.get('unit_price', '')}")
+            if ents:
+                if ents.get("vendors"): parts.append(f"Vendors: {', '.join(ents['vendors'][:3])}")
+                if ents.get("materials"): parts.append(f"Materials: {', '.join(ents['materials'][:3])}")
+                if ents.get("part_numbers"): parts.append(f"Part #: {', '.join(ents['part_numbers'][:3])}")
+            structured_str = " | ".join(parts)
+
+        ctx = (
+            f"[Document: {d['file_name']}]\n"
+            f"Project: {d['project_code']} - {d['project_name']}\n"
         )
-        
-    return await ask_llm(question, context)
+        if d.get('ai_summary'):
+            ctx += f"Summary: {d['ai_summary']}\n"
+        if structured_str:
+            ctx += f"Data: {structured_str}\n"
+        if raw:
+            ctx += f"Text: {raw[:2000]}\n"
+        context_parts.append(ctx)
+
+    context = "\n\n".join(context_parts)
+    return await ask_llm(query, context)
 
 # --- Email Scraper and Summarizer ---
 

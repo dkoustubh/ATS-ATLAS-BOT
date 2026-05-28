@@ -10,15 +10,17 @@ from db.connection import db
 
 # Import all handlers
 from bot.handlers import (
-    start_handler, register_name_handler, REG_NAME,
+    start_handler, login_handler, register_name_handler, REG_NAME,
     register_confirm_callback_handler, register_retry_callback_handler,
     upload_start_handler, upload_project_search_handler, upload_project_callback_handler,
     upload_file_handler, upload_comments_handler, upload_skip_comments_callback,
-    UPLOAD_PROJECT, UPLOAD_FILE, UPLOAD_COMMENTS,
+    upload_another_callback_handler, upload_done_callback_handler,
+    UPLOAD_PROJECT, UPLOAD_FILE, UPLOAD_COMMENTS, UPLOAD_ANOTHER,
     hod_update_start, hod_update_project_search, hod_update_project_callback,
     hod_update_progress_handler, hod_update_comments_handler,
     HOD_UPDATE_PROJECT, HOD_UPDATE_PROGRESS, HOD_UPDATE_COMMENTS,
     ask_start_handler, ask_query_handler, RAG_ASK,
+    agent_start_handler,
     email_start_handler, email_keyword_handler, EMAIL_KEYWORD,
     cancel_handler, hod_projects_handler, hod_summarize_handler,
     hod_issues_handler, dynamic_employee_lookup_handler,
@@ -26,7 +28,7 @@ from bot.handlers import (
     management_department_callback_handler, management_back_project_callback_handler,
     text_message_handler,
     all_commands_handler, new_session_handler, learn_handler, agent_profile_handler,
-    delete_index_callback_handler,
+    delete_index_callback_handler, menu_callback_handler,
     hod_users_list_handler, hod_view_emp_callback_handler,
     admin_start_handler, admin_password_handler,
     admin_active_users_handler, admin_db_stats_handler, admin_traffic_handler,
@@ -45,6 +47,7 @@ async def post_init(application):
     """
     from telegram import BotCommand
     commands = [
+        BotCommand("login", "Re-login & verify identity again"),
         BotCommand("start", "Start onboarding & verify identity"),
         BotCommand("upload", "Upload documents to NAS & database"),
         BotCommand("ask", "Search and query documents using RAG"),
@@ -59,6 +62,7 @@ async def post_init(application):
         BotCommand("management", "Verify management rights with password"),
         BotCommand("all", "Show all commands authorized for your role"),
         BotCommand("new", "Reset conversation session state"),
+        BotCommand("agent", "Query the Atlas Hermes Agent"),
         BotCommand("learn", "Trigger self-learning agent profiling"),
         BotCommand("agentprofile", "View agent's learned user profile"),
     ]
@@ -93,16 +97,31 @@ def build_application():
         persistent=False
     )
 
+    login_conv = ConversationHandler(
+        entry_points=[CommandHandler("login", login_handler)],
+        states={
+            REG_NAME: [
+                CallbackQueryHandler(register_confirm_callback_handler, pattern="^reg_confirm:"),
+                CallbackQueryHandler(register_retry_callback_handler, pattern="^reg_retry$"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, register_name_handler)
+            ]
+        },
+        fallbacks=[CommandHandler("cancel", cancel_handler)],
+        name="login_flow",
+        persistent=False
+    )
+
     # 2. Document Upload
     upload_conv = ConversationHandler(
         entry_points=[
             MessageHandler(filters.Regex("^📤 Upload Document$"), upload_start_handler),
-            CommandHandler("upload", upload_start_handler)
+            CommandHandler("upload", upload_start_handler),
+            CallbackQueryHandler(upload_start_handler, pattern="^menu_upload$")
         ],
         states={
             UPLOAD_PROJECT: [
                 CallbackQueryHandler(upload_project_callback_handler, pattern="^up_proj:"),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, upload_project_search_handler)
+                MessageHandler(filters.TEXT, upload_project_search_handler)
             ],
             UPLOAD_FILE: [
                 MessageHandler(filters.Document.ALL | filters.PHOTO | filters.ATTACHMENT, upload_file_handler)
@@ -110,6 +129,10 @@ def build_application():
             UPLOAD_COMMENTS: [
                 CallbackQueryHandler(upload_skip_comments_callback, pattern="^skip_comments$"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, upload_comments_handler)
+            ],
+            UPLOAD_ANOTHER: [
+                CallbackQueryHandler(upload_another_callback_handler, pattern="^upload_another$"),
+                CallbackQueryHandler(upload_done_callback_handler, pattern="^upload_done$")
             ]
         },
         fallbacks=[CommandHandler("cancel", cancel_handler)],
@@ -121,7 +144,8 @@ def build_application():
     hod_update_conv = ConversationHandler(
         entry_points=[
             MessageHandler(filters.Regex("^📈 Update Project$"), hod_update_start),
-            CommandHandler("projectupdate", hod_update_start)
+            CommandHandler("projectupdate", hod_update_start),
+            CallbackQueryHandler(hod_update_start, pattern="^menu_projectupdate$")
         ],
         states={
             HOD_UPDATE_PROJECT: [
@@ -144,7 +168,9 @@ def build_application():
     rag_ask_conv = ConversationHandler(
         entry_points=[
             MessageHandler(filters.Regex("^❓ Ask RAG$"), ask_start_handler),
-            CommandHandler("ask", ask_start_handler)
+            MessageHandler(filters.Regex("^🔍 Search Docs$"), ask_start_handler),
+            CommandHandler("ask", ask_start_handler),
+            CallbackQueryHandler(ask_start_handler, pattern="^(menu_ask|menu_search)$")
         ],
         states={
             RAG_ASK: [MessageHandler(filters.TEXT & ~filters.COMMAND, ask_query_handler)]
@@ -158,7 +184,8 @@ def build_application():
     email_conv = ConversationHandler(
         entry_points=[
             MessageHandler(filters.Regex("^📧 Email Scraper$"), email_start_handler),
-            CommandHandler("email", email_start_handler)
+            CommandHandler("email", email_start_handler),
+            CallbackQueryHandler(email_start_handler, pattern="^menu_email$")
         ],
         states={
             EMAIL_KEYWORD: [MessageHandler(filters.TEXT & ~filters.COMMAND, email_keyword_handler)]
@@ -192,6 +219,7 @@ def build_application():
 
     # Register conversations first to ensure correct routing
     application.add_handler(onboarding_conv)
+    application.add_handler(login_conv)
     application.add_handler(upload_conv)
     application.add_handler(hod_update_conv)
     application.add_handler(rag_ask_conv)
@@ -200,6 +228,7 @@ def build_application():
     application.add_handler(management_conv)
 
     # --- Phase 2 Specific Core Commands ---
+    application.add_handler(CallbackQueryHandler(menu_callback_handler, pattern="^menu_"))
     application.add_handler(CommandHandler("all", all_commands_handler))
     application.add_handler(CommandHandler("new", new_session_handler))
     application.add_handler(CommandHandler("learn", learn_handler))
@@ -222,6 +251,10 @@ def build_application():
     application.add_handler(CallbackQueryHandler(management_project_callback_handler, pattern="^mgmt_proj:"))
     application.add_handler(CallbackQueryHandler(management_department_callback_handler, pattern="^mgmt_dept:"))
     application.add_handler(CallbackQueryHandler(management_back_project_callback_handler, pattern="^mgmt_back_proj$"))
+
+    # --- Atlas Hermes Agent ---
+    application.add_handler(CommandHandler("agent", agent_start_handler))
+    application.add_handler(MessageHandler(filters.Regex("^🤖 Atlas Agent$"), agent_start_handler))
 
     # --- Dynamic Employee Lookup Handler & Fallbacks ---
     # Intercept commands starting with slash (e.g. /koustubh)

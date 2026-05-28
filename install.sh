@@ -62,25 +62,27 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo " [2/7]  Setting up Virtual Environment ..."
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-if [ ! -d "venv" ]; then
-    echo "  Creating virtual environment ..."
-    $PYTHON_CMD -m venv venv
-    pass "Virtual environment created at ./venv"
+if command -v uv &>/dev/null; then
+    echo "  uv package manager found. Using uv sync ..."
+    uv sync
+    pass "Virtual environment created at ./.venv (via uv)"
 else
-    pass "Virtual environment already exists at ./venv"
+    echo "  Installing uv (Astral) package manager ..."
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    echo "  Installing project dependencies via uv sync ..."
+    uv sync
+    pass "Virtual environment created at ./.venv (via uv)"
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-# 3. INSTALL PYTHON DEPENDENCIES
+# 3. INSTALL PYTHON DEPENDENCIES (handled by uv sync above)
 # ═══════════════════════════════════════════════════════════════════════
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo " [3/7]  Installing Python Dependencies ..."
+echo " [3/7]  Python Dependencies ..."
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-./venv/bin/pip install --upgrade pip -q
-./venv/bin/pip install -r requirements.txt -q
-pass "All Python packages installed from requirements.txt"
+pass "All Python packages installed via uv sync (pyproject.toml)"
 
 # ═══════════════════════════════════════════════════════════════════════
 # 4. CHECK .env FILE
@@ -134,7 +136,8 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 
 DB_URL=$(grep "^DATABASE_URL=" .env 2>/dev/null | cut -d'=' -f2-)
 if [ -n "$DB_URL" ]; then
-    DB_CHECK=$(./venv/bin/python -c "
+    UV_RUN="uv run"
+DB_CHECK=$($UV_RUN python -c "
 import asyncio, asyncpg, sys
 async def check():
     try:

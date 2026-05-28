@@ -15,12 +15,6 @@ echo "╚═══════════════════════�
 echo ""
 
 # Quick sanity checks
-if [ ! -d "venv" ]; then
-    echo "  ❌  Virtual environment not found!"
-    echo "     ➡  Run install.sh first:  bash install.sh"
-    exit 1
-fi
-
 if [ ! -f ".env" ]; then
     echo "  ❌  .env configuration file not found!"
     echo "     ➡  Run install.sh first:  bash install.sh"
@@ -36,5 +30,5 @@ echo "  📱  Telegram  : Open your bot and type /start"
 echo "  🛑  Stop      : Press Ctrl+C"
 echo ""
 
-# Launch
-exec ./venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# Launch via uv (auto-activates virtual env)
+exec uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
